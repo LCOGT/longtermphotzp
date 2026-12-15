@@ -1,6 +1,6 @@
 # Changelog
 
-Unreleased
+Version 8.5.0
 * Optional reference catalog from the Gaia DR3 synthetic photometry catalogue (GSPC, Montegriffo et al. 2023):
   `photcalibration --gaia`. SDSS ugriz / PS1 y and native Johnson-Kron-Cousins UBVRI from the Gaia XP spectra,
   standardised to external standard stars; blended (C*), poorly astrometric (RUWE > 1.4) and variable sources are
