@@ -129,8 +129,8 @@ def instrument_groups(site, telescope, camera):
     return np.char.add(np.char.add(np.char.add(np.char.add(site, '-'), telclass), '-'), camtype)
 
 
-def night_keys(dateobs, site):
-    """ Label each exposure with its site and local night (the calendar date at the start of the night). """
+def night_dates(dateobs, site):
+    """ Local night of each exposure as datetime64[D]: the calendar date at the start of the night. """
     lon = np.array([SITE_LONGITUDE.get(s, np.nan) for s in site])
     unknown = sorted(set(site[~np.isfinite(lon)]))
     if unknown:
@@ -138,8 +138,12 @@ def night_keys(dateobs, site):
         lon[~np.isfinite(lon)] = 0.
     # local solar time, shifted by 12 h so that a whole night falls onto a single date.
     offset = np.round(lon / 15. * 3600e3).astype(np.int64).astype('timedelta64[ms]')
-    nightdate = (dateobs + offset - np.timedelta64(12, 'h')).astype('datetime64[D]')
-    return np.char.add(np.char.add(site, ':'), nightdate.astype(str))
+    return (dateobs + offset - np.timedelta64(12, 'h')).astype('datetime64[D]')
+
+
+def night_keys(dateobs, site):
+    """ Label each exposure with its site and local night (the calendar date at the start of the night). """
+    return np.char.add(np.char.add(site, ':'), night_dates(dateobs, site).astype(str))
 
 
 def fit_airmass_term(airmass, zp, nightkey, min_points_per_night=5, min_airmass_span=0.2, max_night_rms=0.05,

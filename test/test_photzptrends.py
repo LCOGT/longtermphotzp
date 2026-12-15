@@ -62,3 +62,30 @@ def test_site_airmass_correction_with_fallback():
     assert getairmasscorrection('xyz', 'rp') == airmasscorrection['rp']  # unknown site: default
     assert getairmasscorrection('tfn', 'zp') == siteairmasscorrection['tfn']['zs']  # zp shares the zs value
     assert getairmasscorrection('lsc', 'Rc') == airmasscorrection['Rc']
+
+
+def test_weekly_extinction_recovers_k_and_rejects_cloudy_nights():
+    from longtermphotzp.photzptrends import weeklyextinction
+    rng = np.random.default_rng(1)
+    k = 0.12
+    dates, airmass, zps = [], [], []
+    start = datetime.datetime(2024, 1, 2, 1)  # lsc local night of Monday, Jan 1
+    for night in range(21):
+        if night >= 14 and night != 15:  # third week has a single night only -> skipped
+            continue
+        cloudy = night % 7 == 3
+        zpnight = 23.5 - 0.01 * night
+        for frame in range(12):
+            x = 1.0 + 0.1 * frame
+            dates.append(start + datetime.timedelta(days=night, minutes=30 * frame))
+            airmass.append(x)
+            zps.append(zpnight - k * x + rng.normal(0, 0.01) - (rng.uniform(0, 0.5) if cloudy else 0))
+    dates, airmass, zps = np.asarray(dates), np.asarray(airmass), np.asarray(zps)
+    camera = np.full(len(dates), 'fa01')
+
+    result = weeklyextinction(dates, airmass, zps, camera, 'lsc')
+
+    assert len(result['k']) == 2
+    np.testing.assert_allclose(result['k'], k, atol=0.01)
+    assert np.all(result['nnights'] == 6)  # the cloudy night of each week is rejected
+    assert np.all(result['kerr'] > 0)

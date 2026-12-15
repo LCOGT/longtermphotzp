@@ -8,7 +8,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import datetime
 import sys
-import math
 import calendar
 import scipy.ndimage
 import argparse
@@ -543,23 +542,29 @@ def plotlongtermtrend(select_site, select_telescope, select_filter, context, ins
             filenames.append(filename)
             write_to_storage_backend(context.imagedbPrefix, filename, fileobj.getvalue())
 
-    # plot airmass vs zeropoint as a sanity check tool
+    # weekly atmospheric extinction coefficient from near-photometric nights
+    lownoise = zpsigselect < photzpmaxnoise
+    weekly = weeklyextinction(dateselect[lownoise], airmasselect[lownoise], zpselect[lownoise],
+                              cameraselect[lownoise], select_site)
     plt.figure()
-    plt.plot(airmasselect, zpselect, ".", c="grey")
-    plt.plot(airmasselect, zp_air, ".", c="blue")
-    plt.xlabel("Airmass")
-    plt.ylabel("Photomertic Zeropoint %s" % select_filter)
-    plt.title("Global airmass trend and correction check")
-    meanzp = np.nanmedian(zpselect)
-    if math.isfinite(meanzp):
-        plt.ylim([meanzp - 0.5, meanzp + 0.5])
-    else:
-        plt.ylim ([20,26])
+    if len(weekly['date']) > 0:
+        plt.errorbar(weekly['date'], weekly['k'], yerr=weekly['kerr'], fmt='o', markersize=3, color="blue", ecolor="blue",
+                     elinewidth=0.5, label=f"weekly fit ({len(weekly['date'])} weeks)")
+        plt.axhline(y=np.median(weekly['k']), color='blue', linestyle=':',
+                    label=f"median weekly: {np.median(weekly['k']):.3f}")
+    plt.axhline(y=extinction, color='red', linestyle='-', label=f"trend model: {extinction:.3f}")
+    plt.legend()
+    dateformat(mystarttime, endtime)
+    plt.ylim([max(extinction - 0.2, -0.05), extinction + 0.2])
+    plt.xlabel("DATE-OBS")
+    plt.ylabel("Extinction coefficient %s [mag / airmass]" % select_filter)
+    plt.title("Weekly extinction (photometric nights) %s:%s in %s" % (select_site, select_telescope, select_filter))
+    plt.gcf().set_size_inches(12, 6)
     with io.BytesIO() as fileobj:
-        plt.savefig(fileobj, format='png')
+        plt.savefig(fileobj, format='png', bbox_inches='tight')
         plt.close()
 
-        filename = 'airmasstrend-{}-{}-{}.png'.format(select_site, select_telescope, select_filter)
+        filename = 'extinctiontrend-{}-{}-{}.png'.format(select_site, select_telescope, select_filter)
         filenames.append(filename)
         write_to_storage_backend(context.imagedbPrefix, filename, fileobj.getvalue())
 
@@ -606,6 +611,51 @@ def plotlongtermtrend(select_site, select_telescope, select_filter, context, ins
 
     return filenames
 
+
+
+def weeklyextinction(dateobs, airmass, zp, camera, site, min_nights=2, min_points_per_night=5,
+                     min_airmass_span=0.2, max_night_rms=0.05, nboot=200):
+    """ Atmospheric extinction coefficient [mag / airmass] fitted in weekly intervals.
+
+    Within each week (Monday to Sunday, by local night), fit zp = zp_night - k * airmass with a free zeropoint per
+    night and camera and a common k (see longtermphotzp.airmassterms). Only near-photometric nights are used: nights
+    with a residual rms > max_night_rms, fewer than min_points_per_night exposures, or an airmass range below
+    min_airmass_span are rejected. Weeks with fewer than min_nights accepted nights are skipped.
+
+    :return: dict of arrays: date (middle of the week, datetime), k, kerr, nnights.
+    """
+    # imported here: airmassterms imports this module.
+    from longtermphotzp.airmassterms import night_dates, fit_airmass_term, bootstrap_k
+
+    result = {'date': [], 'k': [], 'kerr': [], 'nnights': []}
+    good = np.isfinite(airmass) & np.isfinite(zp)
+    if good.sum() == 0:
+        return {key: np.asarray(v) for key, v in result.items()}
+    dates = np.array(list(dateobs[good]), dtype='datetime64[ms]')
+    airmass, zp, camera = np.asarray(airmass[good], dtype=float), np.asarray(zp[good], dtype=float), \
+        np.asarray(camera[good], dtype=str)
+
+    nights = night_dates(dates, np.full(len(dates), site))
+    nightkey = np.char.add(np.char.add(nights.astype(str), ':'), camera)
+    # 1970-01-01 is a Thursday; shift so weeks start on a Monday.
+    weekindex = (nights.astype(np.int64) + 3) // 7
+    rng = np.random.default_rng(0)
+
+    for week in np.unique(weekindex):
+        inweek = weekindex == week
+        fit = fit_airmass_term(airmass[inweek], zp[inweek], nightkey[inweek],
+                               min_points_per_night=min_points_per_night, min_airmass_span=min_airmass_span,
+                               max_night_rms=max_night_rms)
+        if fit is None or fit['nnights'] < min_nights:
+            continue
+        kerr = max(bootstrap_k(fit, nboot=nboot, rng=rng), fit['k_err_formal'])
+        weekstart = np.datetime64(int(week * 7 - 3), 'D')
+        result['date'].append((weekstart + np.timedelta64(84, 'h')).astype('datetime64[s]').astype(datetime.datetime))
+        result['k'].append(fit['k'])
+        result['kerr'].append(kerr)
+        result['nnights'].append(fit['nnights'])
+
+    return {key: np.asarray(v) for key, v in result.items()}
 
 
 def plot_referencethoughput(start, end, select_filter, select_telescope):
@@ -895,7 +945,7 @@ def renderHTMLPage(context, filenames):
         for zptrend in zptrendimages:
             line = '<a href="%s"><img src="%s" height="450"/></a>  <img src="%s" height="450"/>  <img src="%s" height="450"/><p/>' % (
                 zptrend, zptrend, zptrend.replace('photzptrend', 'colortermtrend'),
-                zptrend.replace('photzptrend', 'airmasstrend'))
+                zptrend.replace('photzptrend', 'extinctiontrend'))
             message = message + line
 
     message = message + "</body></html>"

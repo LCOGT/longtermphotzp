@@ -1,5 +1,11 @@
 # Changelog
 
+Unreleased
+* `photzptrends` replaces the airmass vs. zeropoint sanity plot with the atmospheric extinction coefficient versus
+  time (`extinctiontrend-*.png`), fitted per week from near-photometric nights (one free zeropoint per night and
+  camera; nights with a residual rms > 0.05 mag, < 5 exposures, or an airmass range < 0.2 are rejected; weeks need
+  >= 2 such nights). The extinction value of the trend model is shown for comparison.
+
 Version 8.4.0
 * Site specific atmospheric extinction (airmass) terms for the throughput trend model, fitted from all fa (1m),
   sq (0.4m) and ep cameras of each site over Oct 2025 - Oct 2026. Sites / filters without a reliable fit fall back to the
