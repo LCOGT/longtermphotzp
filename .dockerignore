@@ -17,3 +17,6 @@ build
 .pytest_cache
 tmp
 test.db
+# Local credential files; never include them in an image
+definedb.sh
+definesbigdb.sh

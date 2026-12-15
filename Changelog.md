@@ -1,5 +1,10 @@
 # Changelog
 
+Unreleased
+* Fix the web server crashing at startup (`No module named 'pkg_resources'`): gunicorn 20.1 imports
+  `pkg_resources`, which current setuptools no longer provides. Upgrade to gunicorn 23.0.
+* Exclude the local credential files `definedb.sh` and `definesbigdb.sh` from the Docker build context.
+
 Version 8.5.0
 * Optional reference catalog from the Gaia DR3 synthetic photometry catalogue (GSPC, Montegriffo et al. 2023):
   `photcalibration --gaia`. SDSS ugriz / PS1 y and native Johnson-Kron-Cousins UBVRI from the Gaia XP spectra,
