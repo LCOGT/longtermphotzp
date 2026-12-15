@@ -1,6 +1,6 @@
 # Changelog
 
-Unreleased
+Version 8.5.1
 * Fix the web server crashing at startup (`No module named 'pkg_resources'`): gunicorn 20.1 imports
   `pkg_resources`, which current setuptools no longer provides. Upgrade to gunicorn 23.0.
 * Exclude the local credential files `definedb.sh` and `definesbigdb.sh` from the Docker build context.
