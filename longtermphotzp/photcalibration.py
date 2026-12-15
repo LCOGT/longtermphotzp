@@ -8,8 +8,10 @@ from longtermphotzp.aperturephot import redoAperturePhotometry
 from longtermphotzp.aperturephot import getnewtargetlist
 from longtermphotzp.atlasrefcat2 import atlas_refcat2
 from longtermphotzp.sdss_astroquery import sdss_refcat2
+from longtermphotzp.gaiasynphot import gaia_gspc
 from longtermphotzp.logging_config import setup_logging
 from longtermphotzp.photdbinterface import photdbinterface, PhotZPMeasurement
+from longtermphotzp.photzptrends import getairmasscorrection
 from longtermphotzp.gaiaastrometryservicetools import astrometryServiceRefineWCSFromCatalog
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -41,6 +43,20 @@ import warnings
 warnings.simplefilter("ignore")
 
 
+def airmassCorrectedZeropoint(photzp, site, filter, airmass):
+    """ Zeropoint corrected to airmass 1 with the site specific extinction of the throughput trend model.
+    :return: (zeropoint at airmass 1, extinction [mag / airmass]), or (None, None) if there is no extinction value for
+             the filter or no zeropoint.
+    """
+    try:
+        extinction = getairmasscorrection(site, filter)
+    except KeyError:
+        return None, None
+    if photzp is None or airmass is None:
+        return None, extinction
+    return photzp + extinction * (airmass - 1), extinction
+
+
 class PhotCalib():
     # To be replaced with map:
     # LCO filter -> sdss filter name, sdsss g-i color term, airmass term, default zero point.
@@ -48,8 +64,13 @@ class PhotCalib():
     # default and see where it goes.
     referencecatalog = None
 
-    def __init__(self, refcat2_url, use_sdss=False):
-        self.referencecatalog = sdss_refcat2() if use_sdss else atlas_refcat2(refcat2_url)
+    def __init__(self, refcat2_url, use_sdss=False, use_gaia=False):
+        if use_gaia:
+            self.referencecatalog = gaia_gspc()
+        elif use_sdss:
+            self.referencecatalog = sdss_refcat2()
+        else:
+            self.referencecatalog = atlas_refcat2(refcat2_url)
 
     def do_stage(self, images):
         """ future hook for BANZAI pipeline integration
@@ -230,6 +251,37 @@ class PhotCalib():
 
         return retCatalog
 
+    def crossmatchedCatalogWithFallback(self, imageobject, mintexp=60, args=None, minstars=10):
+        """ generateCrossmatchedCatalog, with a second pass for reference catalogs that can relax their quality
+        selection (Gaia GSPC: magnitudes outside the validated range) if the first pass yields fewer than minstars stars
+        with a reference color. The catalog of the second pass carries a warning in 'refwarning'.
+        """
+        retCatalog = self.generateCrossmatchedCatalog(imageobject, mintexp=mintexp, args=args)
+        if retCatalog is not None:
+            retCatalog['refwarning'] = None
+        if getattr(self.referencecatalog, 'accept_unvalidated', True) or self._enoughStars(retCatalog, minstars):
+            return retCatalog
+
+        _logger.info("Too few stars with validated reference magnitudes, retrying with unvalidated magnitudes.")
+        self.referencecatalog.accept_unvalidated = True
+        try:
+            fallbackCatalog = self.generateCrossmatchedCatalog(imageobject, mintexp=mintexp, args=args)
+        finally:
+            self.referencecatalog.accept_unvalidated = False
+        if not self._enoughStars(fallbackCatalog, minstars):
+            return retCatalog
+
+        warning = self.referencecatalog.UNVALIDATED_WARNING
+        _logger.warning(f"{warning}: {len(fallbackCatalog['ra'])} stars matched, "
+                        f"{0 if retCatalog is None else len(retCatalog['ra'])} with validated magnitudes only")
+        fallbackCatalog['refwarning'] = warning
+        return fallbackCatalog
+
+    @staticmethod
+    def _enoughStars(retCatalog, minstars):
+        return (retCatalog is not None) and (retCatalog['instmag'] is not None) and \
+            (np.isfinite(retCatalog['refcol']).sum() >= minstars)
+
     def apertureCorrection(self, instCatalog, condition, saturate, minstars=5):
         """ Aperture correction [mag] from the fixed aperture to the Kron flux, measured on the brightest quarter of the
         unsaturated, unflagged stars, where the Kron aperture captures (nearly) all of the light.
@@ -315,7 +367,7 @@ class PhotCalib():
             _logger.warning(f"File {filename} could not be accessed: {sys.exc_info()[0]}")
             return 0, 0, 0
 
-        retCatalog = self.generateCrossmatchedCatalog(imageobject, mintexp=mintexp, args = args)
+        retCatalog = self.crossmatchedCatalogWithFallback(imageobject, mintexp=mintexp, args=args)
         imageobject.close()
         if (retCatalog is None) or (retCatalog['instmag'] is None) or (len(retCatalog['ra']) < 10):
             if retCatalog is None:
@@ -352,11 +404,26 @@ class PhotCalib():
             colorterm = 0
             photzp = None
 
+        photzp1, extinction = airmassCorrectedZeropoint(photzp, retCatalog['siteid'], retCatalog['instfilter'],
+                                                        retCatalog['airmass'])
+        if photzp1 is not None:
+            _logger.info(f"Zeropoint {photzp:.3f} at airmass {retCatalog['airmass']:.3f}, {photzp1:.3f} at airmass 1 "
+                         f"(extinction {extinction:.3f} mag/airmass at {retCatalog['siteid']} in {retCatalog['instfilter']})")
+
 
         # if requested, generate all sorts of diagnostic plots
         if (outputimageRootDir is not None) and (os.path.exists(outputimageRootDir)):
             outbasename = os.path.basename(imageName)
             outbasename = re.sub('.fits.fz', '', outbasename)
+
+            airmasslabel = f"observed at airmass {retCatalog['airmass']:.2f}"
+            if photzp1 is not None:
+                airmasslabel += f", zp(airmass 1) {photzp1:5.2f} ({retCatalog['siteid']} extinction {extinction:.3f} mag/airmass)"
+
+            def markwarning():
+                # flag diagnostic plots of calibrations against a relaxed reference catalog selection
+                if retCatalog['refwarning'] is not None:
+                    plt.figtext(0.5, -0.02, f"WARNING: {retCatalog['refwarning']}", color='red', ha='center', va='top')
 
             ### Zeropoint plot
             plt.figure()
@@ -367,8 +434,9 @@ class PhotCalib():
             plt.axhline(y=photzp, color='r', linestyle='-')
             plt.xlabel("Reference catalog mag")
             plt.ylabel("Reference Mag - Instrumental Mag (%s)" % (retCatalog['instfilter']))
-            plt.title("Photometric zeropoint %s %5.2f\n%s, aperture correction %+.3f mag" % (
-                outbasename, photzp, retCatalog['fluxcolumn'], retCatalog['apcor']))
+            plt.title("Photometric zeropoint %s %5.2f\n%s, aperture correction %+.3f mag\n%s" % (
+                outbasename, photzp, retCatalog['fluxcolumn'], retCatalog['apcor'], airmasslabel), fontsize=10)
+            markwarning()
             plt.savefig("%s/%s_%s_zp.png" % (outputimageRootDir, outbasename, retCatalog['instfilter']),
                         bbox_inches='tight')
             plt.close()
@@ -417,7 +485,8 @@ class PhotCalib():
             plt.ylim([photzp - 1.75, photzp + 1.75])
             plt.xlabel("(g-i)$_{\\rm{SDSS}}$ Reference")
             plt.ylabel("Reference Mag - Instrumental Mag  %s" % ( retCatalog['instfilter']))
-            plt.title(f"Color correction {outbasename}")
+            plt.title(f"Color correction {outbasename}\n{airmasslabel}", fontsize=10)
+            markwarning()
             plt.savefig(f"{outputimageRootDir}/{outbasename}_{retCatalog['instfilter']}_color.png", bbox_inches='tight')
             plt.close()
 
@@ -444,6 +513,7 @@ class PhotCalib():
             plt.ylim([-0.2,0.2])
             plt.xlabel ("coordinate [pixel]")
             plt.ylabel (f'\nradial')
+            markwarning()
 
 
             plt.savefig("%s/%s_%s_residuals.png" % (outputimageRootDir, outbasename, retCatalog['instfilter']), bbox_inches='tight')
@@ -492,7 +562,7 @@ def process_imagelist(inputlist: astropy.table.Table, db, args, rewritetoarchive
         initialsize, len(rejects), len(inputlist)))
 
     
-    photzpStage = PhotCalib(args.refcat2_url, use_sdss=args.sdss)
+    photzpStage = PhotCalib(args.refcat2_url, use_sdss=args.sdss, use_gaia=args.gaia)
     for image in inputlist:
         if rewritetoarchivename:
             fn = lcofilename_to_archivepath(image['filename'], args.rootdir)
@@ -556,7 +626,10 @@ def parseCommandLine():
                              help="process all reduced image in specific directoy")
 
 
-    parser.add_argument("--sdss", action='store_true', help="Use SDSS photometric catalog for reference")
+    refcatgroup = parser.add_mutually_exclusive_group()
+    refcatgroup.add_argument("--sdss", action='store_true', help="Use SDSS photometric catalog for reference")
+    refcatgroup.add_argument("--gaia", action='store_true',
+                             help="Use Gaia DR3 synthetic photometry catalog (GSPC) for reference")
     args = parser.parse_args()
     setup_logging(level=args.log_level)
 

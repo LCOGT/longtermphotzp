@@ -48,3 +48,12 @@ def test_aperture_correction_from_bright_stars():
     apcor = p.apertureCorrection(catalog, np.ones(n, dtype=bool), saturate=1e5)
     assert math.fabs(apcor - 0.12) < 1e-6
     assert p.apertureCorrection(catalog[:3], np.ones(3, dtype=bool), saturate=1e5) is None
+
+
+def test_airmass_corrected_zeropoint():
+    # site specific extinction of the trend model (ogg rp: 0.080), filter default where the site has none (up: 0.59)
+    zp1, extinction = photcal.airmassCorrectedZeropoint(23.0, 'ogg', 'rp', 2.0)
+    assert math.fabs(extinction - 0.080) < 1e-6 and math.fabs(zp1 - 23.08) < 1e-6
+    zp1, extinction = photcal.airmassCorrectedZeropoint(18.0, 'ogg', 'up', 1.5)
+    assert math.fabs(zp1 - 18.295) < 1e-6
+    assert photcal.airmassCorrectedZeropoint(23.0, 'ogg', 'Na_D', 2.0) == (None, None)

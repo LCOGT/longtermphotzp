@@ -1,10 +1,22 @@
 # Changelog
 
 Unreleased
+* Optional reference catalog from the Gaia DR3 synthetic photometry catalogue (GSPC, Montegriffo et al. 2023):
+  `photcalibration --gaia`. SDSS ugriz / PS1 y and native Johnson-Kron-Cousins UBVRI from the Gaia XP spectra,
+  standardised to external standard stars; blended (C*), poorly astrometric (RUWE > 1.4) and variable sources are
+  rejected. Limited to G < 17.65. The GSPC SDSS bands are validated only for G > 14.2 (u: 14.5); if an image has
+  fewer than 10 stars with validated magnitudes (typical for 0.4m telescopes and u), a second pass accepts the
+  unvalidated bright-star magnitudes and flags this with a warning in the log and on the diagnostic plots. Not the default: the zeropoints are offset from the refcat2 calibration by
+  -0.04 to 0 mag depending on the filter and must not be mixed with refcat2 zeropoints in one database.
+* `photcalibration` logs the zeropoint corrected to airmass 1 with the site specific extinction of the trend model,
+  and shows it together with the observed airmass on the zeropoint and color diagnostic plots. The database still
+  stores the zeropoint at the observed airmass.
 * `photzptrends` replaces the airmass vs. zeropoint sanity plot with the atmospheric extinction coefficient versus
   time (`extinctiontrend-*.png`), fitted per week from near-photometric nights (one free zeropoint per night and
   camera; nights with a residual rms > 0.05 mag, < 5 exposures, or an airmass range < 0.2 are rejected; weeks need
   >= 2 such nights). The extinction value of the trend model is shown for comparison.
+* New script `python -m longtermphotzp.tools.compare_refcats` compares the calibration of images against refcat2 and
+  Gaia GSPC.
 
 Version 8.4.0
 * Site specific atmospheric extinction (airmass) terms for the throughput trend model, fitted from all fa (1m),
