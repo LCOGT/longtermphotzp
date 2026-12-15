@@ -969,7 +969,8 @@ def parseCommandLine():
 
     parser.add_argument('--outputdirectory', dest='imagedbPrefix', default='./lcozpplots',
                         help='Directory containing photometryc databases')
-    parser.add_argument('--database', default='sqlite:///lcophotzp.db')
+    parser.add_argument('--database', default=os.environ.get('DATABASE', 'sqlite:///lcophotzp.db'),
+                        help='SQLAlchemy database URL. Default: $DATABASE or sqlite:///lcophotzp.db')
     parser.add_argument('--site', dest='site', default=None, help='sites code for camera')
     parser.add_argument('--telescope', default=None,
                         help='Telescope id. written inform enclosure-telescope, e.g., "domb-1m0a"')

@@ -15,6 +15,8 @@ Unreleased
   time (`extinctiontrend-*.png`), fitted per week from near-photometric nights (one free zeropoint per night and
   camera; nights with a residual rms > 0.05 mag, < 5 exposures, or an airmass range < 0.2 are rejected; weeks need
   >= 2 such nights). The extinction value of the trend model is shown for comparison.
+* `photzptrends --database` defaults to the `DATABASE` environment variable, as in `colorterms` and
+  `airmassterms`, instead of always using the local `sqlite:///lcophotzp.db`.
 * New script `python -m longtermphotzp.tools.compare_refcats` compares the calibration of images against refcat2 and
   Gaia GSPC.
 
